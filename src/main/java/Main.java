@@ -103,7 +103,7 @@ public class Main {
             try {
                 if (isBuiltin(command)) {
                     Path[] currentDirectoryRef = { currentDirectory };
-                    if (executeBuiltin(parts, output, currentDirectoryRef, backgroundJobs)) {
+                    if (executeBuiltin(parts, System.in, output, currentDirectoryRef, backgroundJobs)) {
                         return;
                     }
                     currentDirectory = currentDirectoryRef[0];
@@ -149,12 +149,13 @@ public class Main {
                 command.equals("jobs");
     }
 
-    private static boolean executeBuiltin(
+        private static boolean executeBuiltin(
             List<String> parts,
+            InputStream stdin,
             PrintStream output,
             Path[] currentDirectoryRef,
             List<BackgroundJob> backgroundJobs
-    ) throws Exception {
+        ) throws Exception {
         String command = parts.get(0);
 
         if (command.equals("exit")) {
@@ -452,41 +453,34 @@ public class Main {
             boolean isFirst = i == 0;
             boolean isLast = i == segments.size() - 1;
 
-            if (isBuiltin(command)) {
-                PrintStream stageOutput;
-                PipedInputStream pipeReader = null;
+                if (isBuiltin(command)) {
+                    PrintStream stageOutput;
+                    PipedInputStream pipeReader = null;
 
-                if (!isLast) {
-                    pipeReader = new PipedInputStream();
-                    PipedOutputStream pipeWriter = new PipedOutputStream(pipeReader);
-                    stageOutput = new PrintStream(pipeWriter, true);
-                } else {
-                    finalStdout = createStdoutStream(parsed, currentDirectoryRef[0]);
-                    stageOutput = finalStdout;
-                }
+                    if (!isLast) {
+                        pipeReader = new PipedInputStream();
+                        PipedOutputStream pipeWriter = new PipedOutputStream(pipeReader);
+                        stageOutput = new PrintStream(pipeWriter, true);
+                    } else {
+                        finalStdout = createStdoutStream(parsed, currentDirectoryRef[0]);
+                        stageOutput = finalStdout;
+                    }
 
-                if (!isFirst) {
-                    InputStream stdin = previousOutput;
-                    Thread drainThread = new Thread(() -> drainInputStream(stdin));
-                    drainThread.start();
-                    if (executeBuiltin(parts, stageOutput, currentDirectoryRef, backgroundJobs)) {
+                    InputStream stdinForBuiltin = isFirst ? System.in : previousOutput;
+                    if (executeBuiltin(parts, stdinForBuiltin, stageOutput, currentDirectoryRef, backgroundJobs)) {
                         return;
                     }
+
                     if (!isLast) {
                         stageOutput.close();
                     }
-                    drainThread.join();
-                } else {
-                    if (executeBuiltin(parts, stageOutput, currentDirectoryRef, backgroundJobs)) {
-                        return;
-                    }
-                    if (!isLast) {
-                        stageOutput.close();
-                    }
-                }
 
-                previousOutput = pipeReader;
-            } else {
+                    if (!isFirst && previousOutput != null) {
+                        drainInputStream(previousOutput);
+                    }
+
+                    previousOutput = pipeReader;
+                } else {
                 ProcessBuilder pb = new ProcessBuilder(parts).directory(currentDirectoryRef[0].toFile());
 
                 Path redirectStderrPath = resolveRedirectPath(parsed.redirectStderrTo(), currentDirectoryRef[0]);
